@@ -2,6 +2,7 @@
 const $ = selector => document.querySelector(selector);
 const apiUrl = window.SAKINAH_API;
 const demo = !apiUrl;
+const demoStorageKey = 'sakinah-demo-v1';
 const owner = {name:'Keluarga Sakinah',email:'demo@example.test',role:'owner'};
 let actor = demo ? owner : null;
 let token = '';
@@ -255,7 +256,8 @@ function render() {
       html=show('Telusuri perubahan anggaran, akses, dan transaksi.','',card('Riwayat Perubahan','<div class="list">'+([...state.audit].reverse().slice(0,100).map(a=>row(labels[a.action],a.by+' · '+dateLabel(a.date),'','history')).join('')||empty('Belum ada perubahan.'))+'</div>')); break;
     case 'settings':
       html=pageHead('Pengaturan','Kelola profil keluarga dan data referensi.',demo?'':'<button class="secondary" data-logout>Keluar</button>')+
-        '<div class="stack">'+card('Profil',line(actor.name,actor.role==='owner'?'Owner':'Anggota keluarga')+line('Akun',actor.email))+
+        '<div class="stack">'+card('Profil',line(actor.name,actor.role==='owner'?'Owner':'Anggota keluarga')+line('Akun',actor.email)+line('Penyimpanan',demo?'Demo · Browser ini':'Google Sheets'))+
+        (demo?demoSettings():'')+
         (actor.role==='owner'?card('Akses Keluarga','<div class="list">'+(state.users.map(u=>row(u.name,u.email+' · '+(u.active?'Aktif':'Nonaktif'),button('Ubah','user',{id:u.id,style:'link'}))).join('')||empty('Belum ada akun keluarga.'))+'</div>',button('Tambah Anggota','user',{style:'secondary'}))+
         card('Sumber Pemasukan','<div class="list">'+(state.sources.map(s=>row(s.name,s.kind,'')).join('')||empty('Belum ada sumber.'))+'</div>',button('Tambah Sumber','source',{style:'secondary'}))+
         card('Kategori & Subkategori','<div class="list">'+(state.categories.map(c=>row(c.name,c.parent?display('categories',c.parent):'Kategori induk','')).join('')||empty('Belum ada kategori.'))+'</div>',button('Tambah Kategori','category',{style:'secondary'})):'')+'</div>'; break;
@@ -370,6 +372,33 @@ async function signIn(message='') {
     $('#loginStatus').textContent=message;
   } catch(e){$('#loginStatus').textContent=e.message||'Login Google gagal dimuat.';}
 }
+function demoSettings() {
+  return card('Kelola Data Demo',
+    '<p class="muted">Pilihan reset berlaku untuk data demo di browser ini. Simpan transaksi yang diperlukan melalui Laporan Tahunan.</p>'+
+    '<div class="list">'+line('Transaksi',String(state.tx.length))+line('Rekening',String(state.accounts.length))+line('Kantong',String(state.pockets.length))+'</div>'+
+    '<div class="actions"><button class="secondary" data-demo-reset="sample">Kembalikan Data Contoh</button>'+
+    '<button class="secondary red" data-demo-reset="empty">Mulai dari Kosong</button>'+link('Buka Laporan','reports')+'</div>');
+}
+function resetDemo(mode) {
+  if (!demo || writing || !['sample','empty'].includes(mode)) return;
+  const sample = mode === 'sample';
+  const message = sample
+    ? 'Kembalikan data contoh? Semua perubahan demo di browser ini akan dihapus.'
+    : 'Mulai dari kosong? Semua transaksi, pengaturan, dan data contoh di browser ini akan dihapus.';
+  if (!window.confirm(message)) return;
+  try {
+    const next = sample ? seedDemo() : Finance.empty();
+    localStorage.setItem(demoStorageKey,JSON.stringify(next));
+    scope='home';
+    filters={};
+    state=next;
+    revision++;
+    navigate('dashboard');
+    notify(sample?'Data contoh berhasil dikembalikan.':'Demo kosong siap digunakan.');
+  } catch (_) {
+    notify('Data demo gagal direset. Periksa izin penyimpanan browser.');
+  }
+}
 function navigate(next) {
   if(!actor||!menus.some(([k])=>k===next))return;
   page=next;filters={};
@@ -401,6 +430,7 @@ document.addEventListener('click',e=>{
   if(d.close!==undefined&&!writing)$('#dialog').close();
   if(d.sync!==undefined)sync(true);
   if(d.logout!==undefined)signIn('Anda sudah keluar.');
+  if(d.demoReset)resetDemo(d.demoReset);
   if(d.print!==undefined)window.print();
   if(d.export!==undefined)exportXlsx(transactionRows());
   if(d.attachment) {
@@ -438,7 +468,7 @@ $('#entry').addEventListener('submit',async e=>{
     const {id,command}=form;
     if(demo) {
       const next=Finance.apply(state,{id,action:command,actor,day:Finance.today(),data});
-      localStorage.setItem('sakinah-demo-v1',JSON.stringify(next));
+      localStorage.setItem(demoStorageKey,JSON.stringify(next));
       replaceState(next);
     } else {
       let file;
@@ -499,6 +529,6 @@ function exportXlsx(rows) {
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 if(demo) {
-  try {state=JSON.parse(localStorage.getItem('sakinah-demo-v1'))||seedDemo();} catch (_) {state=seedDemo();}
+  try {state=JSON.parse(localStorage.getItem(demoStorageKey))||seedDemo();} catch (_) {state=seedDemo();}
   render();
 } else signIn();
