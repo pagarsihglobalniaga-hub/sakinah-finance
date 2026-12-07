@@ -6,6 +6,7 @@ const demoStorageKey = 'sakinah-demo-v1';
 const owner = {name:'Keluarga Sakinah',email:'demo@example.test',role:'owner'};
 let actor = demo ? owner : null;
 let token = '';
+let backendVersion = '';
 let state = Finance.empty();
 let page = 'dashboard';
 let scope = 'home';
@@ -51,7 +52,12 @@ const labels = {income:'Pemasukan',expense:'Pengeluaran',allocate:'Alokasi',acco
 const byId = (key,id) => state[key].find(x=>x.id===id);
 const display = (key,id) => byId(key,id)?.name || '—';
 const scoped = key => state[key].filter(x => x.scope===scope);
-const can = command => actor && Finance.allowed(actor,command);
+function supportsRevision(version) {
+  const [major,minor] = String(version).split('.').map(Number);
+  return major > 1 || (major === 1 && minor >= 1);
+}
+const can = command => actor && Finance.allowed(actor,command) &&
+  (command !== 'reviseTx' || demo || supportsRevision(backendVersion));
 const title = key => menus.find(item=>item[0]===key)?.[1] || key;
 const button = (label,command,{id='',style='primary',glyph=''}={}) =>
   '<button class="'+style+'" data-form="'+command+'" data-id="'+esc(id)+'">'+(glyph?icon(glyph):'')+esc(label)+'</button>';
@@ -257,7 +263,7 @@ function render() {
       html=show('Telusuri perubahan anggaran, akses, dan transaksi.','',card('Riwayat Perubahan','<div class="list">'+([...state.audit].reverse().slice(0,100).map(a=>row(labels[a.action],a.by+' · '+dateLabel(a.date)+(a.revision?' · '+a.revision.transaction+' · '+money(a.revision.before.amount)+' → '+money(a.revision.after.amount)+' · Alasan: '+a.revision.reason:''),a.revision?'<div><small>Catatan lama: '+esc(a.revision.before.note || '—')+'</small><small>Catatan baru: '+esc(a.revision.after.note || '—')+'</small></div>':'','history')).join('')||empty('Belum ada perubahan.'))+'</div>')); break;
     case 'settings':
       html=pageHead('Pengaturan','Kelola profil keluarga dan data referensi.',demo?'':'<button class="secondary" data-logout>Keluar</button>')+
-        '<div class="stack">'+card('Profil',line(actor.name,actor.role==='owner'?'Owner':'Anggota keluarga')+line('Akun',actor.email)+line('Penyimpanan',demo?'Demo · Browser ini':'Google Sheets'))+
+        '<div class="stack">'+card('Profil',line(actor.name,actor.role==='owner'?'Owner':'Anggota keluarga')+line('Akun',actor.email)+line('Penyimpanan',demo?'Demo · Browser ini':'Google Sheets · Backend '+backendVersion))+
         (demo?demoSettings():'')+
         (actor.role==='owner'?card('Akses Keluarga','<div class="list">'+(state.users.map(u=>row(u.name,u.email+' · '+(u.active?'Aktif':'Nonaktif'),button('Ubah','user',{id:u.id,style:'link'}))).join('')||empty('Belum ada akun keluarga.'))+'</div>',button('Tambah Anggota','user',{style:'secondary'}))+
         card('Sumber Pemasukan','<div class="list">'+(state.sources.map(s=>row(s.name,s.kind,'')).join('')||empty('Belum ada sumber.'))+'</div>',button('Tambah Sumber','source',{style:'secondary'}))+
@@ -366,6 +372,7 @@ async function signIn(message='') {
       script.addEventListener('load',resolve,{once:true});script.addEventListener('error',reject,{once:true});
       if(!existing){script.dataset.identity='1';script.src='https://accounts.google.com/gsi/client';document.head.append(script);}
     })]);
+    backendVersion = String(config.version || '');
     if(!config.clientId)throw new Error('Google Client ID belum diatur.');
     google.accounts.id.initialize({client_id:config.clientId,callback:async ({credential})=>{
       const status=$('#loginStatus');
