@@ -47,7 +47,7 @@ const menus = [
 ];
 const labels = {income:'Pemasukan',expense:'Pengeluaran',allocate:'Alokasi',accountTransfer:'Transfer rekening',pocketTransfer:'Mutasi kantong',
  account:'Rekening baru',source:'Sumber pemasukan',category:'Kategori anggaran',budget:'Simpan kantong',bill:'Tagihan baru',payBill:'Bayar tagihan',
- goal:'Target tabungan',requestTransfer:'Ajukan mutasi',requestBudget:'Ajukan kantong',review:'Tinjau pengajuan',user:'Akses keluarga'};
+ goal:'Target tabungan',requestTransfer:'Ajukan mutasi',requestBudget:'Ajukan kantong',review:'Tinjau pengajuan',reviseTx:'Revisi transaksi',user:'Akses keluarga'};
 const byId = (key,id) => state[key].find(x=>x.id===id);
 const display = (key,id) => byId(key,id)?.name || '—';
 const scoped = key => state[key].filter(x => x.scope===scope);
@@ -152,9 +152,10 @@ function dashboard(b) {
     card('Rekening & Dompet',accountList(scoped('accounts'),b),link('Detail','accounts'))+'</div></div>';
 }
 function transactionTable(rows) {
-  return rows.length?'<div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Tipe</th><th>Rekening</th><th>Kantong</th><th>Catatan</th><th>Bukti</th><th>Nominal</th></tr></thead><tbody>'+
+  const editable=can('reviseTx');
+  return rows.length?'<div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Tipe</th><th>Rekening</th><th>Kantong</th><th>Catatan</th><th>Bukti</th><th>Nominal</th>'+(editable?'<th>Aksi</th>':'')+'</tr></thead><tbody>'+
    rows.map(t=>'<tr><td>'+dateLabel(t.date)+'</td><td>'+esc(labels[t.type])+'</td><td>'+esc(display('accounts',t.account)+(t.type==='accountTransfer'?' → '+display('accounts',t.to):''))+'</td><td>'+esc(display('pockets',t.pocket)+(t.type==='pocketTransfer'?' → '+display('pockets',t.to):''))+'</td><td>'+esc(t.note||display('sources',t.source))+'</td><td>'+
-   (t.attachment&&/^[\w-]+$/.test(t.attachment)?'<button class="link" data-attachment="'+t.attachment+'">Unduh</button>':'—')+'</td><td><strong>'+money(t.amount)+'</strong></td></tr>').join('')+
+   (t.attachment&&/^[\w-]+$/.test(t.attachment)?'<button class="link" data-attachment="'+t.attachment+'">Unduh</button>':'—')+'</td><td><strong>'+money(t.amount)+'</strong></td>'+(editable?'<td>'+button('Revisi','reviseTx',{id:t.id,style:'link'})+'</td>':'')+'</tr>').join('')+
    '</tbody></table></div>':empty('Belum ada transaksi yang cocok.');
 }
 function filterBar() {
@@ -253,7 +254,7 @@ function render() {
         card('Transaksi',filterBar()+transactionTable(rows))); break;
     }
     case 'history':
-      html=show('Telusuri perubahan anggaran, akses, dan transaksi.','',card('Riwayat Perubahan','<div class="list">'+([...state.audit].reverse().slice(0,100).map(a=>row(labels[a.action],a.by+' · '+dateLabel(a.date),'','history')).join('')||empty('Belum ada perubahan.'))+'</div>')); break;
+      html=show('Telusuri perubahan anggaran, akses, dan transaksi.','',card('Riwayat Perubahan','<div class="list">'+([...state.audit].reverse().slice(0,100).map(a=>row(labels[a.action],a.by+' · '+dateLabel(a.date)+(a.revision?' · '+a.revision.transaction+' · '+money(a.revision.before.amount)+' → '+money(a.revision.after.amount)+' · Alasan: '+a.revision.reason:''),a.revision?'<div><small>Catatan lama: '+esc(a.revision.before.note || '—')+'</small><small>Catatan baru: '+esc(a.revision.after.note || '—')+'</small></div>':'','history')).join('')||empty('Belum ada perubahan.'))+'</div>')); break;
     case 'settings':
       html=pageHead('Pengaturan','Kelola profil keluarga dan data referensi.',demo?'':'<button class="secondary" data-logout>Keluar</button>')+
         '<div class="stack">'+card('Profil',line(actor.name,actor.role==='owner'?'Owner':'Anggota keluarga')+line('Akun',actor.email)+line('Penyimpanan',demo?'Demo · Browser ini':'Google Sheets'))+
@@ -277,6 +278,8 @@ function showForm(command,id) {
   const scopeField=value=>select('scope','Lingkup',scopeOptions,value||scope);
   const yesNo=[['no','Tidak'],['yes','Ya']];
   const file='<label class="wide">Bukti opsional · JPG, PNG atau PDF, maks. 1 MB<input name="file" type="file" accept="image/jpeg,image/png,application/pdf"></label>';
+  const transaction=byId('tx',id);
+  if(command==='reviseTx'&&!transaction)return notify('Transaksi sudah tidak tersedia.');
   const a=byId('accounts',id), p=byId('pockets',id) || {}, u=byId('users',id) || {}, bill=byId('bills',id), request=byId('requests',id);
   const hidden=(key,value)=>'<input type="hidden" name="'+key+'" value="'+esc(value)+'">';
   const budget=hidden('pocket',p.id)+textField('name','Nama kantong',p.name)+number('target','Target anggaran',p.target)+
@@ -301,6 +304,10 @@ function showForm(command,id) {
     goal:textField('name','Nama target')+number('target','Target (Rp)')+select('pocket','Kantong akumulatif',optionsFrom(scoped('pockets').filter(x=>x.cycle==='accumulated')))+
       input('due','Tenggat',Finance.today(),'date','required')+select('emergency','Dana darurat',yesNo,'no'),
     budget,requestBudget:budget+requiredNote,
+    reviseTx:transaction?hidden('transaction',id)+hidden('expected',transaction.revision)+
+      '<p class="wide">'+esc(labels[transaction.type])+' · '+dateLabel(transaction.date)+(transaction.bill?' · Revisi catatan saja':'')+'</p>'+
+      (transaction.bill?hidden('amount',transaction.amount):number('amount','Nominal baru (Rp)',transaction.amount))+
+      textField('note','Catatan',transaction.note,false)+textField('reason','Alasan revisi'):'',
     review:hidden('request',id)+'<div class="wide"><p>'+esc(request?.reason)+'</p><small>'+esc(request?.action==='requestTransfer'?
       display('pockets',request.data.pocket)+' → '+display('pockets',request.data.to)+' · '+money(Number(request.data.amount)):
       request?.data.name+' · '+money(Number(request?.data.target)))+'</small></div>'+select('decision','Keputusan',[['approve','Setujui'],['reject','Tolak']]),
