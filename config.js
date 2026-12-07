@@ -1,0 +1,1 @@
+window.SAKINAH_API = '';
