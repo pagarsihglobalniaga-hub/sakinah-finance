@@ -25,7 +25,7 @@ const Finance = (() => {
     need(row,'Data yang dipilih sudah tidak tersedia.');
     return row;
   }
-  function summary(s, month = today().slice(0,7)) {
+  function summary(s, month = today().slice(0,7), checkpoint) {
     const accounts = Object.fromEntries(s.accounts.map(a => [a.id,a.opening]));
     const pockets = Object.fromEntries(s.pockets.map(p => [p.id,{balance:0,allocated:0,spent:0}]));
     const pool = {home:0,business:0};
@@ -48,6 +48,7 @@ const Finance = (() => {
       if (t.type === 'allocate') { pool[t.scope] -= n; pockets[t.pocket].balance += n; pockets[t.pocket].allocated += n; }
       if (t.type === 'accountTransfer') { accounts[t.account] -= n; accounts[t.to] += n; }
       if (t.type === 'pocketTransfer') { pockets[t.pocket].balance -= n; pockets[t.to].balance += n; }
+      if (checkpoint) checkpoint(t.id,accounts,pockets,pool);
     }
     if (previous !== month) for (const p of s.pockets) {
       const v = pockets[p.id];
@@ -55,6 +56,7 @@ const Finance = (() => {
       v.spent = 0;
       v.allocated = 0;
     }
+    if (checkpoint) checkpoint('',accounts,pockets,pool);
     return {accounts,pockets,pool};
   }
   function plan(s, nominal, scope, period) {
@@ -69,7 +71,23 @@ const Finance = (() => {
       return {id:p.id,name:p.name,allocated,short:target-allocated};
     });
   }
+  function validateRevision(before, after, period) {
+    const deficits = new Map();
+    function inspect(accounts,pockets,pool,visit) {
+      for (const [key,value] of Object.entries(accounts)) if (value < 0) visit('rekening:'+key,value);
+      for (const [key,value] of Object.entries(pockets)) if (value.balance < 0) visit('kantong:'+key,value.balance);
+      for (const [key,value] of Object.entries(pool)) if (value < 0) visit('dana:'+key,value);
+    }
+    summary(before,period,(id,accounts,pockets,pool) => {
+      inspect(accounts,pockets,pool,(key,value)=>deficits.set(id+'|'+key,value));
+    });
+    summary(after,period,(id,accounts,pockets,pool) => {
+      inspect(accounts,pockets,pool,(key,value)=>need(value >= (deficits.get(id+'|'+key) ?? 0),
+        'Saldo '+key.split(':')[0]+' menjadi kurang akibat revisi. Periksa transaksi terkait.'));
+    });
+  }
   function allowed(actor, action) {
+    if (action === 'reviseTx') return actor.role === 'owner';
     return actor.role === 'owner' || (actor.permissions || []).includes(action) ||
       ['expense','payBill','requestBudget','requestTransfer'].includes(action);
   }
@@ -84,6 +102,7 @@ const Finance = (() => {
     const entryDate = d.date ? date(d.date) : day;
     need(entryDate.slice(0,7) === period && entryDate <= day,'Pencatatan tersedia untuk tanggal berjalan di bulan ini.');
     let count = 0;
+    let revision;
     function tx(type, n, fields) {
       s.tx.push({id:id+'-'+(++count),date:entryDate,type,amount:n,by:actor.email,note:String(d.note || '').slice(0,160),...fields});
     }
@@ -192,6 +211,22 @@ const Finance = (() => {
         r.reviewer = actor.email;
         break;
       }
+      case 'reviseTx': {
+        const row = get(s.tx,d.transaction);
+        need((row.revision || '') === (d.expected || ''),'Data transaksi sudah direvisi. Sinkronkan lalu buka kembali.');
+        const nextAmount = amount(d.amount);
+        need(!row.bill || row.amount === nextAmount,'Tagihan yang sudah dibayar hanya mendukung revisi catatan.');
+        const note = String(d.note ?? '').trim();
+        need(note.length <= 160,'Isi catatan maksimal 160 karakter.');
+        need(nextAmount !== row.amount || note !== (row.note || ''),'Data transaksi belum berubah.');
+        revision = {transaction:row.id,reason:name(d.reason),before:{amount:row.amount,note:row.note || ''},
+          after:{amount:nextAmount,note}};
+        row.amount=nextAmount;
+        row.note=note;
+        row.revision=id;
+        if (revision.before.amount !== nextAmount) validateRevision(state,s,period);
+        break;
+      }
       case 'user': {
         const email = name(d.email).toLowerCase();
         need(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),'Alamat email tidak valid.');
@@ -203,7 +238,7 @@ const Finance = (() => {
       }
       default: throw new Error('Aksi tidak dikenal.');
     }
-    s.audit.push({id,date:day,action,by:actor.email,reference:d.request || d.pocket || d.bill || d.email || id});
+    s.audit.push({id,date:day,action,by:actor.email,reference:d.transaction || d.request || d.pocket || d.bill || d.email || id,...(revision?{revision}:{})});
     return s;
   }
   return {empty,today,summary,plan,apply,allowed,tables};
